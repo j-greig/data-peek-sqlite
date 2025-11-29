@@ -13,7 +13,8 @@ import type {
   CustomTypeInfo,
   LicenseStatus,
   LicenseActivationRequest,
-  LicenseType
+  LicenseType,
+  SavedQuery
 } from '@shared/index'
 
 // Custom APIs for renderer
@@ -106,6 +107,11 @@ const api = {
       const handler = (): void => callback()
       ipcRenderer.on('menu:clear-results', handler)
       return () => ipcRenderer.removeListener('menu:clear-results', handler)
+    },
+    onToggleSidebar: (callback: () => void): (() => void) => {
+      const handler = (): void => callback()
+      ipcRenderer.on('menu:toggle-sidebar', handler)
+      return () => ipcRenderer.removeListener('menu:toggle-sidebar', handler)
     }
   },
   // License management
@@ -127,7 +133,23 @@ const api = {
     properties?: Array<'openFile' | 'openDirectory' | 'multiSelections'>
     filters?: Array<{ name: string; extensions: string[] }>
   }): Promise<{ canceled: boolean; filePaths: string[] }> =>
-    ipcRenderer.invoke('dialog:show-open', options)
+    ipcRenderer.invoke('dialog:show-open', options),
+  // Saved queries management
+  savedQueries: {
+    list: (): Promise<IpcResponse<SavedQuery[]>> => ipcRenderer.invoke('saved-queries:list'),
+    add: (query: SavedQuery): Promise<IpcResponse<SavedQuery>> =>
+      ipcRenderer.invoke('saved-queries:add', query),
+    update: (id: string, updates: Partial<SavedQuery>): Promise<IpcResponse<SavedQuery>> =>
+      ipcRenderer.invoke('saved-queries:update', { id, updates }),
+    delete: (id: string): Promise<IpcResponse<void>> => ipcRenderer.invoke('saved-queries:delete', id),
+    incrementUsage: (id: string): Promise<IpcResponse<SavedQuery>> =>
+      ipcRenderer.invoke('saved-queries:increment-usage', id),
+    onOpenDialog: (callback: () => void): (() => void) => {
+      const handler = (): void => callback()
+      ipcRenderer.on('open-saved-queries', handler)
+      return () => ipcRenderer.removeListener('open-saved-queries', handler)
+    }
+  }
 }
 
 // Use `contextBridge` APIs to expose Electron APIs to

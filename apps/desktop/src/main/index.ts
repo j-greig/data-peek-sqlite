@@ -8,7 +8,8 @@ import type {
   EditResult,
   TableDefinition,
   AlterTableBatch,
-  DDLResult
+  DDLResult,
+  SavedQuery
 } from '@shared/index'
 import { buildQuery, validateOperation, buildPreviewSql } from './sql-builder'
 import {
@@ -33,7 +34,9 @@ import type { LicenseActivationRequest } from '@shared/index'
 
 // electron-store v11 is ESM-only, use dynamic import
 type StoreType = import('electron-store').default<{ connections: ConnectionConfig[] }>
+type SavedQueriesStoreType = import('electron-store').default<{ savedQueries: SavedQuery[] }>
 let store: StoreType
+let savedQueriesStore: SavedQueriesStoreType
 
 async function initStore(): Promise<void> {
   const Store = (await import('electron-store')).default
@@ -42,6 +45,14 @@ async function initStore(): Promise<void> {
     encryptionKey: 'data-peek-secure-storage-key', // Encrypts sensitive data
     defaults: {
       connections: []
+    }
+  })
+
+  savedQueriesStore = new Store<{ savedQueries: SavedQuery[] }>({
+    name: 'data-peek-saved-queries',
+    encryptionKey: 'data-peek-secure-storage-key',
+    defaults: {
+      savedQueries: []
     }
   })
 }
@@ -159,32 +170,51 @@ app.whenReady().then(async () => {
     }
   })
 
-  ipcMain.handle('db:query', async (_, { config, query }: { config: ConnectionConfig; query: string }) => {
-    // Use console.error for Electron main process (more reliable than console.log)
-    console.error('[main:db:query] Received query request for', config.dbType)
+  ipcMain.handle(
+    'db:query',
+    async (_, { config, query }: { config: ConnectionConfig; query: string }) => {
+      console.error('[main:db:query] Received query request for', config.dbType)
 
-    try {
-      const adapter = getAdapter(config)
-      const start = Date.now()
-      const result = await adapter.query(config, query)
-      const duration = Date.now() - start
-      console.error('[main:db:query] Completed in', duration, 'ms, rows:', result.rowCount)
+      try {
+        const adapter = getAdapter(config)
+        const start = Date.now()
+        const result = await adapter.query(config, query)
+        const duration = Date.now() - start
+        console.error('[main:db:query] Completed in', duration, 'ms, rows:', result.rowCount)
 
-      return {
-        success: true,
-        data: {
-          rows: result.rows,
-          fields: result.fields,
-          rowCount: result.rowCount,
-          durationMs: duration
+        return {
+          success: true,
+          data: {
+            rows: result.rows,
+            fields: result.fields,
+            rowCount: result.rowCount,
+            durationMs: duration
+          }
         }
+      } catch (error: unknown) {
+        console.error('[main:db:query] Error:', error)
+        const errorMessage = error instanceof Error ? error.message : String(error)
+        return { success: false, error: errorMessage }
       }
-    } catch (error: unknown) {
-      console.error('[main:db:query] Error:', error)
-      const errorMessage = error instanceof Error ? error.message : String(error)
-      return { success: false, error: errorMessage }
     }
-  })
+  )
+
+        return {
+          success: true,
+          data: {
+            rows: result.rows,
+            fields: result.fields,
+            rowCount: result.rowCount,
+            durationMs: duration
+          }
+        }
+      } catch (error: unknown) {
+        console.error('[main:db:query] Error:', error)
+        const errorMessage = error instanceof Error ? error.message : String(error)
+        return { success: false, error: errorMessage }
+      }
+    }
+  )
 
   // Fetch database schemas, tables, and columns
   ipcMain.handle('db:schemas', async (_, config: ConnectionConfig) => {
@@ -272,7 +302,12 @@ app.whenReady().then(async () => {
       }
 
       // Validate operations first
-      const validOperations: Array<{ sql: string; params: unknown[]; preview: string; opId: string }> = []
+      const validOperations: Array<{
+        sql: string
+        params: unknown[]
+        preview: string
+        opId: string
+      }> = []
       for (const operation of batch.operations) {
         const validation = validateOperation(operation)
         if (!validation.valid) {
@@ -285,7 +320,12 @@ app.whenReady().then(async () => {
 
         const query = buildQuery(operation, batch.context, dbType)
         const previewSql = buildPreviewSql(operation, batch.context, dbType)
-        validOperations.push({ sql: query.sql, params: query.params, preview: previewSql, opId: operation.id })
+        validOperations.push({
+          sql: query.sql,
+          params: query.params,
+          preview: previewSql,
+          opId: operation.id
+        })
       }
 
       // If all operations have validation errors, return early
@@ -319,38 +359,63 @@ app.whenReady().then(async () => {
   )
 
   // Preview SQL for edit operations (without executing)
-  ipcMain.handle('db:preview-sql', (_, { batch, dbType }: { batch: EditBatch; dbType?: string }) => {
-    try {
-      const targetDbType = (dbType || 'postgresql') as 'postgresql' | 'mysql' | 'sqlite'
-      const previews = batch.operations.map((op) => ({
-        operationId: op.id,
-        sql: buildPreviewSql(op, batch.context, targetDbType)
-      }))
-      return { success: true, data: previews }
-    } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : String(error)
-      return { success: false, error: errorMessage }
+  ipcMain.handle(
+    'db:preview-sql',
+    (_, { batch, dbType }: { batch: EditBatch; dbType?: string }) => {
+      try {
+        const targetDbType = (dbType || 'postgresql') as 'postgresql' | 'mysql' | 'sqlite'
+        const previews = batch.operations.map((op) => ({
+          operationId: op.id,
+          sql: buildPreviewSql(op, batch.context, targetDbType)
+        }))
+        return { success: true, data: previews }
+      } catch (error: unknown) {
+        const errorMessage = error instanceof Error ? error.message : String(error)
+        return { success: false, error: errorMessage }
+      }
     }
-  })
+  )
 
   // Execute EXPLAIN ANALYZE for query plan analysis
-  ipcMain.handle('db:explain', async (_, { config, query, analyze }: { config: ConnectionConfig; query: string; analyze: boolean }) => {
-    console.error('[main:db:explain] Received explain request, analyze:', analyze)
+  ipcMain.handle(
+    'db:explain',
+    async (
+      _,
+      { config, query, analyze }: { config: ConnectionConfig; query: string; analyze: boolean }
+    ) => {
+      console.error('[main:db:explain] Received explain request, analyze:', analyze)
 
-    try {
-      const adapter = getAdapter(config)
-      const result = await adapter.explain(config, query, analyze)
+      try {
+        const adapter = getAdapter(config)
+        const result = await adapter.explain(config, query, analyze)
 
-      return {
-        success: true,
-        data: result
+        return {
+          success: true,
+          data: result
+        }
+      } catch (error: unknown) {
+        console.error('[main:db:explain] Error:', error)
+        const errorMessage = error instanceof Error ? error.message : String(error)
+        return { success: false, error: errorMessage }
       }
-    } catch (error: unknown) {
-      console.error('[main:db:explain] Error:', error)
-      const errorMessage = error instanceof Error ? error.message : String(error)
-      return { success: false, error: errorMessage }
     }
-  })
+  )
+
+      try {
+        const adapter = getAdapter(config)
+        const result = await adapter.explain(config, query, analyze)
+
+        return {
+          success: true,
+          data: result
+        }
+      } catch (error: unknown) {
+        console.error('[main:db:explain] Error:', error)
+        const errorMessage = error instanceof Error ? error.message : String(error)
+        return { success: false, error: errorMessage }
+      }
+    }
+  )
 
   // ============================================
   // DDL Handlers - Table Designer
@@ -531,16 +596,19 @@ app.whenReady().then(async () => {
   })
 
   // Preview DDL without executing
-  ipcMain.handle('db:preview-ddl', (_, { definition, dbType }: { definition: TableDefinition; dbType?: string }) => {
-    try {
-      const targetDbType = (dbType || 'postgresql') as 'postgresql' | 'mysql' | 'sqlite'
-      const sql = buildPreviewDDL(definition, targetDbType)
-      return { success: true, data: sql }
-    } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : String(error)
-      return { success: false, error: errorMessage }
+  ipcMain.handle(
+    'db:preview-ddl',
+    (_, { definition, dbType }: { definition: TableDefinition; dbType?: string }) => {
+      try {
+        const targetDbType = (dbType || 'postgresql') as 'postgresql' | 'mysql' | 'sqlite'
+        const sql = buildPreviewDDL(definition, targetDbType)
+        return { success: true, data: sql }
+      } catch (error: unknown) {
+        const errorMessage = error instanceof Error ? error.message : String(error)
+        return { success: false, error: errorMessage }
+      }
     }
-  })
+  )
 
   // ============================================
   // License Handlers
@@ -613,7 +681,10 @@ app.whenReady().then(async () => {
     }
   )
 
-  // File dialog
+  // ============================================
+  // File Dialog (for SQLite file picker)
+  // ============================================
+
   ipcMain.handle(
     'dialog:show-open',
     async (
@@ -627,6 +698,92 @@ app.whenReady().then(async () => {
       return result
     }
   )
+
+  // ============================================
+  // Saved Queries Handlers
+  // ============================================
+
+  // List all saved queries
+  ipcMain.handle('saved-queries:list', () => {
+    try {
+      const savedQueries = savedQueriesStore.get('savedQueries', [])
+      return { success: true, data: savedQueries }
+    } catch (error: unknown) {
+      const errorMessage = error instanceof Error ? error.message : String(error)
+      return { success: false, error: errorMessage }
+    }
+  })
+
+  // Add a new saved query
+  ipcMain.handle('saved-queries:add', (_, query: SavedQuery) => {
+    try {
+      const savedQueries = savedQueriesStore.get('savedQueries', [])
+      savedQueries.push(query)
+      savedQueriesStore.set('savedQueries', savedQueries)
+      return { success: true, data: query }
+    } catch (error: unknown) {
+      const errorMessage = error instanceof Error ? error.message : String(error)
+      return { success: false, error: errorMessage }
+    }
+  })
+
+  // Update a saved query
+  ipcMain.handle(
+    'saved-queries:update',
+    (_, { id, updates }: { id: string; updates: Partial<SavedQuery> }) => {
+      try {
+        const savedQueries = savedQueriesStore.get('savedQueries', [])
+        const index = savedQueries.findIndex((q) => q.id === id)
+        if (index === -1) {
+          return { success: false, error: 'Saved query not found' }
+        }
+        savedQueries[index] = {
+          ...savedQueries[index],
+          ...updates,
+          updatedAt: Date.now()
+        }
+        savedQueriesStore.set('savedQueries', savedQueries)
+        return { success: true, data: savedQueries[index] }
+      } catch (error: unknown) {
+        const errorMessage = error instanceof Error ? error.message : String(error)
+        return { success: false, error: errorMessage }
+      }
+    }
+  )
+
+  // Delete a saved query
+  ipcMain.handle('saved-queries:delete', (_, id: string) => {
+    try {
+      const savedQueries = savedQueriesStore.get('savedQueries', [])
+      const filtered = savedQueries.filter((q) => q.id !== id)
+      savedQueriesStore.set('savedQueries', filtered)
+      return { success: true }
+    } catch (error: unknown) {
+      const errorMessage = error instanceof Error ? error.message : String(error)
+      return { success: false, error: errorMessage }
+    }
+  })
+
+  // Increment usage count for a saved query
+  ipcMain.handle('saved-queries:increment-usage', (_, id: string) => {
+    try {
+      const savedQueries = savedQueriesStore.get('savedQueries', [])
+      const index = savedQueries.findIndex((q) => q.id === id)
+      if (index === -1) {
+        return { success: false, error: 'Saved query not found' }
+      }
+      savedQueries[index] = {
+        ...savedQueries[index],
+        usageCount: savedQueries[index].usageCount + 1,
+        lastUsedAt: Date.now()
+      }
+      savedQueriesStore.set('savedQueries', savedQueries)
+      return { success: true, data: savedQueries[index] }
+    } catch (error: unknown) {
+      const errorMessage = error instanceof Error ? error.message : String(error)
+      return { success: false, error: errorMessage }
+    }
+  })
 
   await createWindow()
 

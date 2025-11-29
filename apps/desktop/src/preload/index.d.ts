@@ -12,7 +12,8 @@ import type {
   CustomTypeInfo,
   LicenseStatus,
   LicenseActivationRequest,
-  LicenseType
+  LicenseType,
+  SavedQuery
 } from '@shared/index'
 
 interface DataPeekApi {
@@ -66,6 +67,7 @@ interface DataPeekApi {
     onExecuteQuery: (callback: () => void) => () => void
     onFormatSql: (callback: () => void) => () => void
     onClearResults: (callback: () => void) => () => void
+    onToggleSidebar: (callback: () => void) => () => void
   }
   license: {
     check: () => Promise<IpcResponse<LicenseStatus>>
@@ -82,6 +84,14 @@ interface DataPeekApi {
     properties?: Array<'openFile' | 'openDirectory' | 'multiSelections'>
     filters?: Array<{ name: string; extensions: string[] }>
   }) => Promise<{ canceled: boolean; filePaths: string[] }>
+  savedQueries: {
+    list: () => Promise<IpcResponse<SavedQuery[]>>
+    add: (query: SavedQuery) => Promise<IpcResponse<SavedQuery>>
+    update: (id: string, updates: Partial<SavedQuery>) => Promise<IpcResponse<SavedQuery>>
+    delete: (id: string) => Promise<IpcResponse<void>>
+    incrementUsage: (id: string) => Promise<IpcResponse<SavedQuery>>
+    onOpenDialog: (callback: () => void) => () => void
+  }
 }
 
 declare global {
