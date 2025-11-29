@@ -199,23 +199,6 @@ app.whenReady().then(async () => {
     }
   )
 
-        return {
-          success: true,
-          data: {
-            rows: result.rows,
-            fields: result.fields,
-            rowCount: result.rowCount,
-            durationMs: duration
-          }
-        }
-      } catch (error: unknown) {
-        console.error('[main:db:query] Error:', error)
-        const errorMessage = error instanceof Error ? error.message : String(error)
-        return { success: false, error: errorMessage }
-      }
-    }
-  )
-
   // Fetch database schemas, tables, and columns
   ipcMain.handle('db:schemas', async (_, config: ConnectionConfig) => {
     try {
@@ -384,22 +367,6 @@ app.whenReady().then(async () => {
       { config, query, analyze }: { config: ConnectionConfig; query: string; analyze: boolean }
     ) => {
       console.error('[main:db:explain] Received explain request, analyze:', analyze)
-
-      try {
-        const adapter = getAdapter(config)
-        const result = await adapter.explain(config, query, analyze)
-
-        return {
-          success: true,
-          data: result
-        }
-      } catch (error: unknown) {
-        console.error('[main:db:explain] Error:', error)
-        const errorMessage = error instanceof Error ? error.message : String(error)
-        return { success: false, error: errorMessage }
-      }
-    }
-  )
 
       try {
         const adapter = getAdapter(config)
