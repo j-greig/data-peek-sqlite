@@ -121,7 +121,13 @@ const api = {
       daysValid?: number
     ): Promise<IpcResponse<LicenseStatus>> =>
       ipcRenderer.invoke('license:activate-offline', { key, email, type, daysValid })
-  }
+  },
+  // File dialog
+  showOpenDialog: (options: {
+    properties?: Array<'openFile' | 'openDirectory' | 'multiSelections'>
+    filters?: Array<{ name: string; extensions: string[] }>
+  }): Promise<{ canceled: boolean; filePaths: string[] }> =>
+    ipcRenderer.invoke('dialog:show-open', options)
 }
 
 // Use `contextBridge` APIs to expose Electron APIs to
